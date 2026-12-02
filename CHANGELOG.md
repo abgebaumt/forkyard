@@ -5,6 +5,17 @@ All notable changes to Forkyard are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.3.2] – 2026-12-02
+
+### Added
+
+- Drag a folder from the file manager onto the window to open it as a repository.
+
+### Changed
+
+- What's new (the last 24 hours) no longer opens after a pull or fetch: it opens by itself at most once
+  a day, when a repository is opened, and from the command palette at any time.
+
 ## [1.3.1] – 2026-11-24
 
 ### Changed
@@ -481,7 +492,8 @@ All notable changes to Forkyard are listed here. The format follows
 
 First public release.
 
-[Unreleased]: https://github.com/abgebaumt/forkyard/compare/v1.3.1...HEAD
+[Unreleased]: https://github.com/abgebaumt/forkyard/compare/v1.3.2...HEAD
+[1.3.2]: https://github.com/abgebaumt/forkyard/compare/v1.3.1...v1.3.2
 [1.3.1]: https://github.com/abgebaumt/forkyard/compare/v1.2.0...v1.3.1
 [1.2.0]: https://github.com/abgebaumt/forkyard/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/abgebaumt/forkyard/compare/v1.0.0...v1.1.0
