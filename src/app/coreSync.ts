@@ -20,7 +20,7 @@ import { t } from "../i18n";
 import { reportHookOutput } from "./notifications/hooks";
 import { reportSubmoduleUpdate } from "./notifications/submodules";
 import { isFixedRev } from "../screens/Archaeology/model";
-import { checkDigestAfterFetch } from "../screens/DigestDialog/actions";
+import { checkDigestOnOpen } from "../screens/DigestDialog/actions";
 import { desktopNotify, wasManualSync } from "./notify";
 import { useAppStore } from "./store";
 import { createIndexScheduler } from "./ai/indexScheduler";
@@ -211,9 +211,6 @@ export function useCoreSync(activeRepoId: Id | null) {
           void queryClient.invalidateQueries({ queryKey: qk.agents(owner) });
         }
         semanticIndex.changed(repoId, what);
-        if (what.includes("fetched")) {
-          void checkDigestAfterFetch(repoId);
-        }
       }),
       core.on("app:changed", ({ what }) => {
         for (const item of what) {
@@ -282,6 +279,10 @@ export function useCoreSync(activeRepoId: Id | null) {
     });
     return () => stops.forEach((stop) => stop());
   }, []);
+
+  useEffect(() => {
+    if (activeRepoId) void checkDigestOnOpen(activeRepoId);
+  }, [activeRepoId]);
 
   // Status refresh when the window gets focus (changes from terminal or editor).
   useEffect(() => {

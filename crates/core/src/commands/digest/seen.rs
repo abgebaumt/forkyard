@@ -1,6 +1,6 @@
 //! The "last shown" state per profile and repository (`db::repo_seen`): a snapshot of the remote
-//! branches and tags the "What's new" dialog was last based on. A fetch that leaves it unchanged
-//! opens nothing by itself. Own pushes, deletes and tags move it forward (`absorb`, `absorb_push`),
+//! branches and tags the "What's new" dialog was last based on. While it is unchanged or from today,
+//! opening the repository shows nothing. Own pushes, deletes and tags move it forward (`absorb`, `absorb_push`),
 //! so they do not open the dialog either. App state only: no repository lock.
 
 use std::collections::BTreeMap;

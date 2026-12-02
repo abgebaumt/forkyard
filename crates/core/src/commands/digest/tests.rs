@@ -3,8 +3,7 @@ use std::time::{Duration, Instant};
 use crate::commands::{repos, sync, tags};
 use crate::db::hoster_accounts::{self, AccountFacts};
 use crate::db::repo_seen::{self, SeenRow};
-use crate::events::names;
-use crate::model::{Digest, DigestBehind, HostKind, RefKind, RepoChange};
+use crate::model::{Digest, DigestBehind, HostKind, RefKind};
 use crate::testkit::{TestCore, TestRemote, TestRepo};
 use crate::util;
 
@@ -40,8 +39,11 @@ fn seen_row(tc: &TestCore, id: &str) -> SeenRow {
     stored(tc, id).expect("seen state exists")
 }
 
-fn changes(tc: &TestCore) -> Vec<Vec<RepoChange>> {
-    tc.events.named(names::REPO_CHANGED).into_iter().map(|e| serde_json::from_value(e["what"].clone()).unwrap()).collect()
+/// Puts the time of the seen state a day back: the next open may show the dialog again.
+fn next_day(tc: &TestCore, id: &str) {
+    let profile = tc.active_profile_id().unwrap();
+    let row = SeenRow { seen_at: util::iso_days_ago(1), ..seen_row(tc, id) };
+    tc.db.with(|c| repo_seen::put(c, &profile, id, &row)).unwrap();
 }
 
 #[tokio::test]
@@ -85,21 +87,6 @@ async fn own_tags_and_remote_deletes_move_the_seen_state() {
     assert!(seen_row(&f.tc, &f.id).refs.contains_key("refs/remotes/origin/main"));
 }
 
-#[tokio::test]
-async fn a_fetch_that_changed_refs_reports_fetched() {
-    let f = fixture().await;
-    let colleague = TestRepo::clone_of(&f.remote);
-    colleague.commit_file("kollege.txt", "k\n", "Vom Kollegen");
-    colleague.git(&["push", "-q", "origin", "main"]);
-    f.tc.events.clear();
-    sync::fetch(&f.tc, f.id.clone(), util::new_id(), None, false).await.unwrap();
-    let what = changes(&f.tc).concat();
-    assert!(what.contains(&RepoChange::Fetched) && what.contains(&RepoChange::Refs), "{what:?}");
-    f.tc.events.clear();
-    sync::fetch(&f.tc, f.id.clone(), util::new_id(), None, false).await.unwrap();
-    assert!(changes(&f.tc).is_empty(), "a second fetch without changes reports nothing");
-}
-
 /// The digest the dialog shows right now.
 async fn shown(tc: &TestCore, id: &str) -> Digest {
     digest_get(tc, id.to_string(), None).await.unwrap().expect("a digest")
@@ -121,6 +108,7 @@ async fn an_own_push_keeps_foreign_commits_fetched_before_it() {
     let result = sync::push(&f.tc, f.id.clone(), util::new_id(), Some("main".into()), None, None, false, None).await.unwrap();
     assert!(matches!(result, crate::model::PushResult::Done { forced: false, .. }), "{result:?}");
     assert_eq!(f.repo.git(&["rev-parse", "origin/main"]), f.repo.git(&["rev-parse", "main"]), "pushed");
+    next_day(&f.tc, &f.id);
     let digest = digest_get(&f.tc, f.id.clone(), Some(true)).await.unwrap().expect("the fetched commit is still news");
     let main = digest.refs.iter().find(|r| r.name == "origin/main").expect("origin/main is news");
     assert_eq!(
@@ -165,6 +153,7 @@ async fn colleague_day(colleague: impl FnOnce(&TestRepo)) -> Day {
     colleague(&TestRepo::clone_of(&remote));
     repo.write_file("src/login.rs", "fn login() { todo!() }\n");
     sync::fetch(&tc, id.clone(), util::new_id(), None, true).await.unwrap();
+    next_day(&tc, &id);
     Day { tc, repo, remote, id }
 }
 
@@ -282,7 +271,8 @@ async fn every_answer_stores_the_refs_it_was_based_on() {
     assert!(!before.refs.contains_key("refs/tags/v1.0"), "the fetch brought news");
     assert!(shown(&d.tc, &d.id).await.refs.len() == 3);
     assert_eq!(seen_row(&d.tc, &d.id).refs["refs/remotes/origin/main"], d.repo.git(&["rev-parse", "origin/main"]));
-    // The same 24 hours do not open the dialog again, however often one fetches.
+    // The same refs do not open the dialog again, not even the next day.
+    next_day(&d.tc, &d.id);
     assert_eq!(digest_get(&d.tc, d.id.clone(), Some(true)).await.unwrap(), None);
     sync::fetch(&d.tc, d.id.clone(), util::new_id(), None, true).await.unwrap();
     assert_eq!(digest_get(&d.tc, d.id.clone(), Some(true)).await.unwrap(), None);
@@ -291,16 +281,17 @@ async fn every_answer_stores_the_refs_it_was_based_on() {
 }
 
 #[tokio::test]
-async fn after_a_fetch_the_changed_refs_open_it_once() {
+async fn opening_shows_changed_refs_at_most_once_a_day() {
     let d = colleague_day(colleague_story).await;
-    let digest = digest_get(&d.tc, d.id.clone(), Some(true)).await.unwrap().expect("refs changed since the repository was opened");
+    let digest = digest_get(&d.tc, d.id.clone(), Some(true)).await.unwrap().expect("refs changed since the last day");
     assert!(!digest.is_empty);
-    assert_eq!(digest_get(&d.tc, d.id.clone(), Some(true)).await.unwrap(), None, "now it is what was shown");
     let c = TestRepo::clone_of(&d.remote);
     c.commit_as("Noch einer", "Mira", "mira@example.com", &at(10));
     c.git(&["push", "-q", "origin", "main"]);
     sync::fetch(&d.tc, d.id.clone(), util::new_id(), None, true).await.unwrap();
-    assert!(digest_get(&d.tc, d.id.clone(), Some(true)).await.unwrap().is_some(), "a new fetch with news");
+    assert_eq!(digest_get(&d.tc, d.id.clone(), Some(true)).await.unwrap(), None, "shown today already");
+    next_day(&d.tc, &d.id);
+    assert!(digest_get(&d.tc, d.id.clone(), Some(true)).await.unwrap().is_some(), "the next day with news");
 }
 
 #[tokio::test]
@@ -323,6 +314,7 @@ async fn an_own_push_after_the_refs_were_read_stays_absorbed() {
     f.repo.git(&["commit", "-q", "--amend", "-m", "Eigene Arbeit, umformuliert"]);
     sync::push(&f.tc, f.id.clone(), util::new_id(), Some("feature/eigen".into()), None, None, true, None).await.unwrap();
     seen::store(&f.tc, &f.id, read_before).await.unwrap();
+    next_day(&f.tc, &f.id);
     assert_eq!(digest_get(&f.tc, f.id.clone(), Some(true)).await.unwrap(), None);
 }
 

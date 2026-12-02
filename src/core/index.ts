@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { listen, TauriEvent } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { Core, CoreCommands, CoreSystem, Unsubscribe } from "./api";
@@ -86,6 +86,12 @@ const system: CoreSystem = {
   },
   onWindow(event, handler) {
     return subscribe<CoreEvents[typeof event]>((deliver) => getCurrentWebviewWindow().listen(event, deliver), handler);
+  },
+  onPathsDropped(handler) {
+    return subscribe<{ paths: string[] }>(
+      (deliver) => getCurrentWebviewWindow().listen(TauriEvent.DRAG_DROP, deliver),
+      ({ paths }) => handler(paths),
+    );
   },
   windowLabel() {
     return ownWindow() ?? "main";

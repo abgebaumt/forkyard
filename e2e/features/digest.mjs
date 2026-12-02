@@ -1,15 +1,15 @@
 /**
  * "What's new" in the real app over WebDriver: a colleague (a second clone of the bare remote) pushes
- * commits, force-pushes, deletes a branch and pushes a tag; after the fetch the dialog opens by itself
- * with the last 24 hours, every row jumps (and closes it) and the palette opens it again. A fetch that
- * changes nothing opens nothing, neither does news older than 24 hours (the palette then shows the
+ * commits, force-pushes, deletes a branch and pushes a tag; a fetch opens nothing; the next day
+ * the dialog opens by itself with the repository, every row jumps (and closes it) and the palette opens it
+ * again. Opening it again the same day opens nothing, neither does news older than 24 hours (the palette then shows the
  * empty state), and own pushes do not open it but their commits are listed. The German texts.
  *
  *   node e2e/features/digest.mjs
  *   E2E_WD_ONLY=German node e2e/features/digest.mjs
  *
- * The "last shown" state is `repo_seen` in the app's database; the scenarios only read it, to wait for
- * the snapshot the first open creates. Every check of a jump target asks Git: `git rev-parse` in the app's clone.
+ * The "last shown" state is `repo_seen` in the app's database; the scenarios read it, to wait for the
+ * snapshot the first open creates, and put its time a day back ("the next day"). Every check of a jump target asks Git: `git rev-parse` in the app's clone.
  */
 import { execFileSync } from "node:child_process";
 import path from "node:path";
@@ -135,6 +135,34 @@ async function openAndWait(app, ui, fx) {
   return ids;
 }
 
+/** Closes the repository's tab and opens it again. */
+async function reopen(app, ui, fx, ids) {
+  await app.invoke("tab_close", { tabId: ids.tabId });
+  await app.waitFor(async () => !(await app.$(`[data-tab-id="${ids.tabId}"]`)), 10_000, { message: "tab closed" });
+  Object.assign(ids, await app.openRepo(fx.path));
+  await app.waitFor(() => ui.toolButton("Fetch"), 20_000, { message: "repository toolbar" });
+}
+
+/** As `reopen`, with the last answer dated a day back. */
+async function reopenNextDay(app, ui, fx, ids) {
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(path.join(app.dataDir, "forkyard.db"));
+  try {
+    db.exec("pragma busy_timeout = 5000");
+    db.prepare("update repo_seen set seen_at = ?").run(new Date(Date.now() - 24 * 3600_000).toISOString());
+  } finally {
+    db.close();
+  }
+  await reopen(app, ui, fx, ids);
+}
+
+/** Once this answers, the check of the open before it has too (one answer at a time per repository). */
+async function assertNothingOpens(app, ui, ids, message) {
+  assertEqual(await app.invoke("digest_get", { repoId: ids.repoId, ifChanged: true }), null, message);
+  await app.settle();
+  assertEqual(await ui.dialog(), null, message);
+}
+
 async function fetchNow(ui) {
   await ui.forgetToasts();
   await ui.clickTool("Fetch");
@@ -178,14 +206,16 @@ const graphSelected = (app, sha) =>
 // Scenarios
 // =============================================================================================
 
-scenario("a fetch with news opens the dialog; rows jump; the palette opens it again", "main", async (t) => {
+scenario("a fetch opens nothing, the open of the next day does; rows jump; the palette opens it again", "main", async (t) => {
   const fx = makeCleanRepoWithRemote({ name: "messnetz" });
   try {
     prepare(fx);
     const { app, ui } = await start(t);
-    await openAndWait(app, ui, fx);
+    const ids = await openAndWait(app, ui, fx);
     miraWorks(fx);
     await fetchNow(ui);
+    await assertNothingOpens(app, ui, ids, "a fetch opens nothing");
+    await reopenNextDay(app, ui, fx, ids);
     const login = git(fx, "rev-parse", "origin/main~1");
     const tip = git(fx, "rev-parse", "origin/main");
     assertEqual(git(fx, "log", "-1", "--format=%s", login), "Login prüfen", "origin/main~1 is Mira's first commit");
@@ -232,27 +262,28 @@ scenario("a fetch with news opens the dialog; rows jump; the palette opens it ag
   }
 });
 
-scenario("a fetch that changes nothing opens nothing; new news open it again with the whole window", "main", async (t) => {
+scenario("opening again the same day opens nothing; the next day shows the whole window", "main", async (t) => {
   const fx = makeCleanRepoWithRemote({ name: "messnetz" });
   try {
     const { app, ui } = await start(t);
-    await openAndWait(app, ui, fx);
+    const ids = await openAndWait(app, ui, fx);
     const mira = colleague(fx);
     mira.commit("docs/a.md", "A\n", "Messreihe A");
     mira.run("push", "-q", "origin", "main");
     await fetchNow(ui);
+    await reopenNextDay(app, ui, fx, ids);
     await ui.waitDialog(TITLE, 30_000);
     await waitCommits(app, "1 new commit");
     await closeDialog(app, ui);
 
-    await fetchNow(ui);
-    // Nothing changed: the fetch reports nothing, so no check is made at all.
-    assertEqual(await ui.dialog(), null, "the same refs open nothing");
-    t.step("an unchanged fetch opens nothing");
-
     mira.commit("docs/b.md", "B\n", "Messreihe B");
     mira.run("push", "-q", "origin", "main");
     await fetchNow(ui);
+    await reopen(app, ui, fx, ids);
+    await assertNothingOpens(app, ui, ids, "the same day opens nothing");
+    t.step("new commits, opened again the same day: nothing opens");
+
+    await reopenNextDay(app, ui, fx, ids);
     await ui.waitDialog(TITLE, 30_000);
     await waitCommits(app, "2 new commits");
     const rows = await rowTexts(app);
@@ -267,11 +298,12 @@ scenario("news older than 24 hours open nothing; the palette shows the empty sta
   const fx = makeCleanRepoWithRemote({ name: "messnetz" });
   try {
     const { app, ui } = await start(t);
-    await openAndWait(app, ui, fx);
+    const ids = await openAndWait(app, ui, fx);
     // The fixture dates its commits long ago: the fetch changes the refs, the window holds nothing.
     const sha = fx.commitOnRemote({ message: "Kalibrierung nachgetragen" });
     await fetchNow(ui);
     assertEqual(git(fx, "rev-parse", "origin/main"), sha, "the fetch brought the colleague's tip");
+    await reopenNextDay(app, ui, fx, ids);
     // The check stores the refs it looked at even when it opens nothing: that is its end.
     await waitSnapshotRef(app, "refs/remotes/origin/main", sha);
     assertEqual(await ui.dialog(), null, "no dialog");
@@ -294,7 +326,7 @@ scenario("own pushes open nothing, but the own commits are listed", "edge", asyn
     git(fx, "add", "-A");
     git(fx, "commit", "-q", "-m", "Eigene Auswertung");
     const { app, ui } = await start(t);
-    await openAndWait(app, ui, fx);
+    const ids = await openAndWait(app, ui, fx);
 
     await ui.clickTool("Push");
     await ui.waitDialog(/^Where to push\?$/, 30_000);
@@ -311,8 +343,9 @@ scenario("own pushes open nothing, but the own commits are listed", "edge", asyn
     assertEqual(gitIn(fx, fx.remotePath, ["rev-parse", "feature/eigen"]), git(fx, "rev-parse", "HEAD"), "the amend is on the remote");
 
     await fetchNow(ui);
-    // The pushes are what the app already knows: the fetch reports nothing, so no check is made.
-    assertEqual(await ui.dialog(), null, "nothing opens");
+    await reopenNextDay(app, ui, fx, ids);
+    // The pushes are what the app already knows.
+    await assertNothingOpens(app, ui, ids, "nothing opens");
     await ui.runCommand("What's new", "repo.digest");
     await ui.waitDialog(TITLE);
     const rows = await rowTexts(app);
@@ -332,9 +365,12 @@ scenario("German texts", "edge", async (t) => {
   try {
     prepare(fx);
     const { app, ui } = await start(t, { lang: "de" });
-    await openAndWait(app, ui, fx);
+    const ids = await openAndWait(app, ui, fx);
     miraWorks(fx);
     await ui.clickTool("Fetch");
+    await app.waitFor(() => git(fx, "tag", "-l", "v1.0") === "v1.0", 60_000, { message: "the fetch brought the tag" });
+    await app.settle();
+    await reopenNextDay(app, ui, fx, ids);
     await ui.waitDialog(/^Neu in messnetz – letzte 24 Stunden$/, 60_000);
     assertEqual(await textOf(app, `${DIGEST} [data-digest-number="commits"]`), "2 neue Commits", "German commits number");
     const rows = await rowTexts(app);

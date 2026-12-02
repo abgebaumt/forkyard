@@ -73,12 +73,14 @@ export function installWebviewGuards({ mac, dev }: { mac: boolean; dev: boolean 
     if (!allowsNativeMenu(event.target)) event.preventDefault();
   };
   // A file or link dragged onto the window would make the WebView navigate there – away from
-  // the app and to foreign content. Whoever handles drag and drop itself (tabs, branches, file
+  // the app and to foreign content. Dropped files reach the app as a Tauri event (`core.onPathsDropped`);
+  // on Linux only if the drag
+  // is accepted here, where WebKitGTK does not tell files from links. Whoever handles drag and drop itself (tabs, branches, file
   // lists) has already taken the event; everything else is discarded here.
   const onDragOver = (event: DragEvent) => {
     if (!event.defaultPrevented && isForeignDrag(event.dataTransfer)) {
       event.preventDefault();
-      if (event.dataTransfer) event.dataTransfer.dropEffect = "none";
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
     }
   };
   const onDrop = (event: DragEvent) => {

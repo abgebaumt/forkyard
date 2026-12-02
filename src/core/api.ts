@@ -448,8 +448,9 @@ export interface CoreCommands {
    * "What's new": the last 24 hours – remote branches with commits (other people's and your own) and
    * new tags, which of your files other people's commits touch, how far the current branch is behind
    * and, with a host, active, merged and closed pull requests. Every answer stores the remote refs it
-   * was based on. With `ifChanged` (the check after a fetch) `null` while they are the ones the last
-   * answer was based on (no Git work beyond reading them) and when the window holds nothing.
+   * was based on. With `ifChanged` (the check when a repository is opened) `null` while they are the ones the
+   * last answer was based on (no Git work beyond reading them), when the last answer is from today, and
+   * when the window holds nothing.
    */
   digestGet(input: R & { ifChanged?: boolean | null }): Promise<Digest | null>;
   /**
@@ -1471,6 +1472,8 @@ export interface CoreSystem {
   on<E extends Exclude<keyof CoreEvents, WindowEventName>>(event: E, handler: (payload: CoreEvents[E]) => void): Unsubscribe;
   /** Like `on`, for an event addressed to this window alone. */
   onWindow<E extends WindowEventName>(event: E, handler: (payload: CoreEvents[E]) => void): Unsubscribe;
+  /** Files and folders dropped onto this window from outside the app. */
+  onPathsDropped(handler: (paths: string[]) => void): Unsubscribe;
   /** This window's label (`"main"` outside Tauri); any window may be gone, `"main"` included. */
   windowLabel(): string;
   /**

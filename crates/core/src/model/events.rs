@@ -15,9 +15,6 @@ pub enum RepoChange {
     Operation,
     /// LFS file locks (`lfs_locks`): after locking/unlocking and after a fetch.
     Locks,
-    /// A fetch ran (pull) or changed remote branches or tags (fetch). Not proof of news: the digest
-    /// compares against the seen state.
-    Fetched,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]

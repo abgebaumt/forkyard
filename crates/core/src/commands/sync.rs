@@ -331,8 +331,7 @@ pub(crate) async fn fetch_with_job(core: &Core, repo_id: &str, job: &Job, remote
     let unchanged = matches!(&result, Ok(r) if r.updated_refs == 0 && r.pruned_refs == 0);
     let never_started = matches!(&result, Err(e) if matches!(e.code, ErrorCode::NoRemote | ErrorCode::NotFound | ErrorCode::PathNotFound));
     if !unchanged && !never_started {
-        let what: &[RepoChange] = if result.is_ok() { &[RepoChange::Refs, RepoChange::Fetched] } else { &[RepoChange::Refs] };
-        core.emit_repo_changed(repo_id, what);
+        core.emit_repo_changed(repo_id, &[RepoChange::Refs]);
     }
     if result.is_ok() {
         crate::commands::lfs::locks_after_fetch(core, repo_id);
@@ -346,7 +345,7 @@ pub(crate) async fn fetch_with_job(core: &Core, repo_id: &str, job: &Job, remote
 pub async fn fetch_background(core: &Core, repo_id: &str, prune: bool, cancel: &CancelToken) -> CoreResult<FetchResult> {
     let result = fetch_remotes(core, repo_id, cancel, None, None, prune, false).await?;
     if result.updated_refs > 0 || result.pruned_refs > 0 {
-        core.emit_repo_changed(repo_id, &[RepoChange::Refs, RepoChange::Fetched]);
+        core.emit_repo_changed(repo_id, &[RepoChange::Refs]);
     }
     crate::commands::lfs::locks_after_fetch(core, repo_id);
     Ok(result)
@@ -395,16 +394,13 @@ pub(crate) async fn pull_with_job(core: &Core, repo_id: &str, job: &Job, mode: O
         core.with_lock_cancellable(repo_id, job.token(), pull_integrate(core, repo_id, job, mode, plan)).await
     }
     .await;
-    let mut what = match &result {
+    let what = match &result {
         Ok(OpResult::UpToDate) => vec![RepoChange::Refs],
         Ok(_) => PULL_CHANGES.to_vec(),
         // After the fetch the remote branches may have changed, even if the rest fails.
         Err(_) if fetched => PULL_CHANGES.to_vec(),
         Err(_) => vec![],
     };
-    if fetched {
-        what.push(RepoChange::Fetched);
-    }
     if !what.is_empty() {
         core.emit_repo_changed(repo_id, &what);
     }
@@ -1387,7 +1383,7 @@ mod tests {
         let result = do_fetch(&f, None, false).await.unwrap();
         assert_eq!(result, FetchResult { updated_refs: 3, pruned_refs: 0, failed: vec![] });
         assert_eq!(f.repo.git(&["rev-parse", "refs/remotes/origin/main"]), new_main);
-        assert_eq!(changes(&f.tc), vec![json!(["refs", "fetched"])]);
+        assert_eq!(changes(&f.tc), vec![json!(["refs"])]);
         // The local branch stays where it was.
         assert_ne!(f.repo.head(), new_main);
         let done = f.tc.events.named(names::JOB_DONE);
@@ -1765,7 +1761,7 @@ mod tests {
         drop(guard);
         assert_eq!(result.updated_refs, 1);
         assert_eq!(f.repo.git(&["rev-parse", "refs/remotes/origin/main"]), new_main);
-        assert_eq!(changes(&f.tc), vec![json!(["refs", "fetched"])]);
+        assert_eq!(changes(&f.tc), vec![json!(["refs"])]);
         assert_eq!(f.tc.events.count(names::JOB_DONE), 0);
         f.tc.events.clear();
         fetch_background(&f.tc, &f.id, true, &CancelToken::new()).await.unwrap();
@@ -1788,7 +1784,7 @@ mod tests {
         assert_eq!(summary, "Fast-forwarded to origin/main (2 commits).");
         assert_eq!(f.repo.head(), new_main);
         assert_eq!(f.repo.read_file("mit leerzeichen/größe.txt"), b"eins\r\nzwei");
-        assert_eq!(changes(&f.tc), vec![json!(["worktree", "index", "refs", "head", "operation", "fetched"])]);
+        assert_eq!(changes(&f.tc), vec![json!(["worktree", "index", "refs", "head", "operation"])]);
         assert_eq!(f.tc.events.named(names::JOB_DONE)[0]["ok"], true);
 
         let entry = undo::next_undo(&f.tc, &f.id, "").unwrap().unwrap();
@@ -1806,7 +1802,7 @@ mod tests {
         // Once more: nothing to do, no further undo entry.
         f.tc.events.clear();
         assert_eq!(do_pull(&f, None).await.unwrap(), OpResult::UpToDate);
-        assert_eq!(changes(&f.tc), vec![json!(["refs", "fetched"])]);
+        assert_eq!(changes(&f.tc), vec![json!(["refs"])]);
         assert_eq!(undo::next_undo(&f.tc, &f.id, "").unwrap().unwrap().id, entry.id);
         // Ahead locally, remote unchanged: nothing to fetch either.
         f.repo.commit_file("lokal.txt", "l\n", "Lokal");

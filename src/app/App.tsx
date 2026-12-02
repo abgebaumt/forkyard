@@ -24,7 +24,7 @@ import { FullPage, StartupScreen } from "./shell/FullPage";
 import { OverlayHost } from "./shell/OverlayHost";
 import { ManagementToolbar, RepoToolbar } from "./shell/RepoToolbar";
 import { RepoWorkspace } from "./shell/RepoWorkspace";
-import { useLaunchRequests } from "./shell/launch";
+import { useFolderDrop, useLaunchRequests } from "./shell/launch";
 import { useCrashReportsOnStart } from "../screens/CrashReport";
 import { useStartFocus } from "./shell/startFocus";
 import { StatusLine } from "./shell/StatusLine";
@@ -163,6 +163,7 @@ function Shell({ info }: { info: AppInfo }) {
   useStartupScenario(tabsQuery.isSuccess);
   useStartFocus(tabsQuery.isSuccess && !hasScenario, repoId ? "repo" : "management");
   useLaunchRequests(tabsQuery.isSuccess);
+  useFolderDrop(tabsQuery.isSuccess);
   // Not during a scenario (screenshots, tests): a dialog would cover the view.
   useCrashReportsOnStart(tabsQuery.isSuccess && !hasScenario);
   useUpdateChecks(tabsQuery.isSuccess ? settings?.checkForUpdates : undefined);

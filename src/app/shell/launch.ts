@@ -17,6 +17,7 @@ import { focusAreaSoon } from "../commands/focus";
 import { shortSha } from "../format";
 import { toCoreError } from "../errors";
 import { useAppStore } from "../store";
+import { viewMayTakeFocus } from "../viewFocus";
 import { t } from "../../i18n";
 
 const folderName = (path: string) =>
@@ -135,6 +136,21 @@ let queue: Promise<void> = Promise.resolve();
 const enqueue = (request: LaunchRequest) => {
   queue = queue.then(() => handle(request)).catch(() => undefined);
 };
+
+/** Folders dropped onto the window open as repositories; not while a dialog, menu or overlay is open. */
+export function useFolderDrop(ready: boolean): void {
+  useEffect(() => {
+    if (!ready) return;
+    return core.onPathsDropped((paths) => {
+      if (!viewMayTakeFocus()) return;
+      // On Linux a link from the browser arrives as a path too.
+      const folders = paths.filter((path) => !path.includes("://"));
+      for (const path of folders) {
+        queue = queue.then(async () => void (await openRepositoryAt(path))).catch(() => undefined);
+      }
+    });
+  }, [ready]);
+}
 
 let attached = false;
 
